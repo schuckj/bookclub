@@ -63,6 +63,35 @@
   textarea { font:inherit; width:100%; padding:8px 10px; border:1px solid #ccc; border-radius:6px; resize:vertical; }
   @media (max-width:480px) { .detail { flex-direction:column; } .detail .cover { width:120px; } }
 
+  /* Tabs */
+  .tabs { display:flex; gap:4px; margin-right:auto; }
+  .tabs button { border:none; background:none; padding:6px 10px; color:var(--muted); border-bottom:2px solid transparent; border-radius:0; }
+  .tabs button.on { color:var(--ink); border-bottom-color:var(--accent); }
+  header h1 { margin-right:12px !important; }
+  /* Stats */
+  .tiles { display:grid; grid-template-columns:repeat(4,1fr); gap:16px; margin-bottom:24px; }
+  @media (max-width:800px) { .tiles { grid-template-columns:repeat(2,1fr); } }
+  .tile, .panel { background:#fff; border-radius:10px; padding:18px 20px; box-shadow:0 1px 4px rgba(0,0,0,.06); }
+  .tile .k { font-size:.85rem; color:var(--muted); }
+  .tile .v { font:600 1.9rem Georgia,serif; margin:4px 0 2px; font-variant-numeric:tabular-nums; }
+  .tile .s { font-size:.8rem; color:var(--muted); }
+  .panel { margin-bottom:24px; }
+  .panel h2 { margin:0 0 4px; font:600 1.2rem Georgia,serif; }
+  .panel .sub { color:var(--muted); font-size:.85rem; margin:0 0 14px; }
+  table.st { width:100%; border-collapse:collapse; font-size:.95rem; }
+  table.st th { text-align:left; font-weight:500; color:var(--muted); font-size:.8rem; padding:6px 8px; border-bottom:1px solid var(--line); }
+  table.st td { padding:7px 8px; border-bottom:1px solid #f0ece5; vertical-align:middle; }
+  table.st td.n, table.st th.n { text-align:right; font-variant-numeric:tabular-nums; white-space:nowrap; }
+  table.st td.chart { width:38%; }
+  .bar { height:10px; background:#f0ece5; border-radius:4px; }
+  .bar > div { height:100%; background:var(--accent); border-radius:4px; }
+  .db { position:relative; height:16px; }
+  .db .ln { position:absolute; top:7px; height:2px; background:#bbb; }
+  .db .dot { position:absolute; top:3px; width:10px; height:10px; margin-left:-5px; border-radius:50%; box-shadow:0 0 0 2px #fff; }
+  .club { background:#b5562f; } .gr { background:#3b6ea8; }
+  .legend { display:flex; gap:16px; font-size:.85rem; color:var(--muted); margin-bottom:10px; }
+  .legend i { display:inline-block; width:10px; height:10px; border-radius:50%; margin-right:6px; vertical-align:-1px; }
+  .muted { color:var(--muted); }
   #login { max-width:340px; margin:12vh auto; background:#fff; padding:28px; border-radius:10px; box-shadow:0 2px 12px rgba(0,0,0,.08); }
   #login h1 { font:600 1.5rem Georgia,serif; margin:0 0 6px; }
 </style>
@@ -82,11 +111,14 @@
 <div id="app" class="hidden">
   <header>
     <h1>Book Club</h1>
-    <button id="avgToggle">Show averages</button>
-    <button id="addBtn" class="primary">+ Add book</button>
+    <nav class="tabs"><button data-tab="books">Books</button><button data-tab="stats">Stats</button></nav>
+    <span id="bookActions" style="display:flex;gap:10px">
+      <button id="avgToggle">Show averages</button>
+      <button id="addBtn" class="primary">+ Add book</button>
+    </span>
     <button id="accountBtn">Account</button>
   </header>
-  <main><div id="grid" class="grid"></div></main>
+  <main><div id="grid" class="grid"></div><div id="stats" class="hidden"></div></main>
 </div>
 
 <!-- Book detail -->
@@ -100,6 +132,10 @@
     <label>Author</label><input name="author">
     <label>ISBN (best way to get the right cover)</label><input name="isbn">
     <label>Date we discussed it</label><input name="read_on" type="date">
+    <div style="display:flex;gap:12px">
+      <div style="flex:1"><label>Pages (filled in automatically if empty)</label><input name="pages" type="number" min="1" step="1"></div>
+      <div style="flex:1"><label>Goodreads rating (e.g. 4.12)</label><input name="goodreads_rating" type="number" min="0" max="5" step="0.01"></div>
+    </div>
     <label>Suggested by</label><input name="suggested_by" list="memberNames" autocomplete="off">
     <datalist id="memberNames"></datalist>
     <label>Note (optional, e.g. who did not finish)</label><input name="note">
@@ -195,6 +231,7 @@ async function start(session) {
   $('#app').classList.toggle('hidden', !me);
   if (!me) return;
   await load();
+  applyTab();
   if (!names[me.id]) openAccount(true);
 }
 
@@ -218,19 +255,24 @@ async function load() {
   names = Object.fromEntries(p.data.map(x => [x.id, x.display_name]));
   renderGrid();
   if (openId != null) renderBook();
-  fillMissingCovers();
+  if (tab === 'stats') renderStats();
+  fillMissing();
 }
 
-// Books added without a cover get one looked up once per visit (saved if you added the book).
+// Missing covers and page counts are looked up once per visit (Open Library).
 const coverTried = new Set();
-async function fillMissingCovers() {
-  for (const b of books.filter(x => !x.cover_url && !coverTried.has(x.id))) {
+async function fillMissing() {
+  for (const b of books.filter(x => (!x.cover_url || x.pages == null) && !coverTried.has(x.id))) {
     coverTried.add(b.id);
-    const { cover } = await lookupCover(b.title, b.author || '', '');
-    if (!cover) continue;
-    b.cover_url = cover;
-    renderGrid();
-    await sb.from('books').update({ cover_url: cover }).eq('id', b.id);
+    const d = await olSearch(b.title, b.author || '');
+    if (!d) continue;
+    const upd = {};
+    if (!b.cover_url && d.cover_i) upd.cover_url = `https://covers.openlibrary.org/b/id/${d.cover_i}-L.jpg`;
+    if (b.pages == null && d.number_of_pages_median) upd.pages = d.number_of_pages_median;
+    if (!Object.keys(upd).length) continue;
+    Object.assign(b, upd);
+    renderGrid(); if (tab === 'stats') renderStats();
+    await sb.from('books').update(upd).eq('id', b.id);
   }
 }
 
@@ -251,6 +293,111 @@ function renderGrid() {
     ));
   }
 }
+// ---------- Tabs ----------
+let tab = location.hash === '#stats' ? 'stats' : 'books';
+function applyTab() {
+  $('#grid').classList.toggle('hidden', tab !== 'books');
+  $('#stats').classList.toggle('hidden', tab !== 'stats');
+  $('#bookActions').style.display = tab === 'books' ? 'flex' : 'none';
+  document.querySelectorAll('[data-tab]').forEach(b => b.classList.toggle('on', b.dataset.tab === tab));
+  if (tab === 'stats') renderStats();
+}
+document.querySelectorAll('[data-tab]').forEach(b => b.onclick = () => {
+  tab = b.dataset.tab;
+  history.replaceState(null, '', tab === 'stats' ? '#stats' : location.pathname + location.search);
+  applyTab();
+});
+
+// ---------- Stats ----------
+const f2 = n => n.toFixed(2);
+const signed = d => (d > 0.005 ? '+' : d < -0.005 ? '−' : '') + Math.abs(d).toFixed(2);
+function tile(k, v, sub) {
+  return el('div', { class: 'tile' }, el('div', { class: 'k', textContent: k }), el('div', { class: 'v', textContent: v }), el('div', { class: 's', textContent: sub || '' }));
+}
+function panel(title, sub, ...content) {
+  return el('section', { class: 'panel' }, el('h2', { textContent: title }), el('p', { class: 'sub', textContent: sub }), ...content);
+}
+function th(...cols) { return el('tr', {}, ...cols.map(c => el('th', { class: c.startsWith('#') ? 'n' : '', textContent: c.replace(/^#/, '') }))); }
+
+function renderStats() {
+  const box = $('#stats');
+  const clubAvg = new Map(books.map(b => [b.id, avgOf(ratingsFor(b.id))]));
+  const rated = books.filter(b => clubAvg.get(b.id) != null);
+  const overall = rated.length ? rated.reduce((a, b) => a + clubAvg.get(b.id), 0) / rated.length : null;
+  const withPages = books.filter(b => b.pages > 0);
+  const totalPages = withPages.reduce((a, b) => a + b.pages, 0);
+  const longest = withPages.reduce((m, b) => (!m || b.pages > m.pages ? b : m), null);
+  const shortest = withPages.reduce((m, b) => (!m || b.pages < m.pages ? b : m), null);
+
+  // Tiles
+  const tiles = el('div', { class: 'tiles' },
+    tile('Books read', String(books.length), books.length ? `since ${fmtDate(books.map(b => b.read_on).filter(Boolean).sort()[0])}` : ''),
+    tile('Club average', overall == null ? 'n/a' : f2(overall), `across ${rated.length} rated book${rated.length === 1 ? '' : 's'}`),
+    tile('Average length', withPages.length ? Math.round(totalPages / withPages.length) + ' p.' : 'n/a',
+      longest ? `longest: ${longest.title} (${longest.pages}), shortest: ${shortest.title} (${shortest.pages})` : ''),
+    tile('Pages read', withPages.length ? totalPages.toLocaleString('en-GB') : 'n/a',
+      withPages.length < books.length ? `page count known for ${withPages.length} of ${books.length} books` : 'all books'),
+  );
+
+  // Who picks the best books?
+  const bySug = new Map();
+  for (const b of rated) {
+    const who = (b.suggested_by || '').trim();
+    if (!who) continue;
+    if (!bySug.has(who)) bySug.set(who, []);
+    bySug.get(who).push(b);
+  }
+  const sugRows = [...bySug].map(([who, bs]) => ({ who, bs, avg: bs.reduce((a, b) => a + clubAvg.get(b.id), 0) / bs.length }))
+    .sort((a, c) => c.avg - a.avg);
+  const sugTable = el('table', { class: 'st' }, th('Suggested by', 'Books', '', '#Avg club rating'));
+  sugRows.forEach((r, i) => {
+    const bar = el('div', { class: 'bar' }, el('div', {}));
+    bar.firstChild.style.width = (r.avg / 5 * 100) + '%';
+    sugTable.append(el('tr', { title: r.bs.map(b => `${b.title}: ${f2(clubAvg.get(b.id))}`).join('\n') },
+      el('td', { textContent: (i === 0 && sugRows.length > 1 ? '\u{1F3C6} ' : '') + r.who }),
+      el('td', { class: 'muted', textContent: r.bs.length }),
+      el('td', { class: 'chart' }, bar),
+      el('td', { class: 'n', textContent: f2(r.avg) })));
+  });
+  const sugPanel = panel('Who picks the best books?', 'Average of the club’s ratings for the books each person suggested. Hover a row to see the books.',
+    sugRows.length ? sugTable : el('p', { class: 'muted', textContent: 'Fill in "Suggested by" under Edit details on each book to see this.' }));
+
+  // Us vs Goodreads
+  const cmp = rated.filter(b => b.goodreads_rating != null)
+    .map(b => ({ b, club: clubAvg.get(b.id), gr: Number(b.goodreads_rating) }))
+    .map(r => ({ ...r, d: r.club - r.gr })).sort((a, c) => c.d - a.d);
+  let grContent;
+  if (!cmp.length) grContent = el('p', { class: 'muted', textContent: 'Add the Goodreads rating under Edit details on each book to see this.' });
+  else {
+    const meanD = cmp.reduce((a, r) => a + r.d, 0) / cmp.length;
+    const pos = v => Math.min(100, Math.max(0, (v - 1) / 4 * 100));
+    const t = el('table', { class: 'st' }, th('Book', 'Scale 1 to 5', '#Us', '#Goodreads', '#Diff'));
+    for (const r of cmp) {
+      const db = el('div', { class: 'db' });
+      const lo = Math.min(pos(r.club), pos(r.gr)), hi = Math.max(pos(r.club), pos(r.gr));
+      const ln = el('div', { class: 'ln' }); ln.style.left = lo + '%'; ln.style.width = (hi - lo) + '%';
+      const d1 = el('div', { class: 'dot gr', title: `Goodreads ${f2(r.gr)}` }); d1.style.left = pos(r.gr) + '%';
+      const d2 = el('div', { class: 'dot club', title: `Us ${f2(r.club)}` }); d2.style.left = pos(r.club) + '%';
+      db.append(ln, d1, d2);
+      t.append(el('tr', {},
+        el('td', { textContent: r.b.title }),
+        el('td', { class: 'chart' }, db),
+        el('td', { class: 'n', textContent: f2(r.club) }),
+        el('td', { class: 'n', textContent: f2(r.gr) }),
+        el('td', { class: 'n', textContent: signed(r.d) })));
+    }
+    grContent = el('div', {},
+      el('p', { style: 'margin:0 0 12px', textContent: Math.abs(meanD) < 0.005
+        ? `On average we agree with Goodreads exactly (${cmp.length} books).`
+        : `On average we rate books ${Math.abs(meanD).toFixed(2)} stars ${meanD < 0 ? 'lower' : 'higher'} than Goodreads (${cmp.length} books).` }),
+      el('div', { class: 'legend' }, el('span', {}, el('i', { class: 'club' }), 'Us'), el('span', {}, el('i', { class: 'gr' }), 'Goodreads')),
+      t);
+  }
+  const grPanel = panel('Us vs Goodreads', 'Sorted from the books we liked more than Goodreads to the ones we liked less.', grContent);
+
+  box.replaceChildren(tiles, sugPanel, grPanel);
+}
+
 $('#avgToggle').onclick = () => {
   showAvg = !showAvg;
   $('#avgToggle').classList.toggle('on', showAvg);
@@ -283,7 +430,7 @@ function renderBook() {
       coverEl(b),
       el('div', {},
         el('h2', { textContent: b.title }),
-        el('div', { class: 'meta', textContent: [b.author, fmtDate(b.read_on)].filter(Boolean).join(' · ') }),
+        el('div', { class: 'meta', textContent: [b.author, fmtDate(b.read_on), b.pages ? b.pages + ' pages' : null, b.goodreads_rating != null ? 'Goodreads ' + Number(b.goodreads_rating).toFixed(2) : null].filter(Boolean).join(' · ') }),
         b.suggested_by ? el('div', { class: 'meta', style: 'margin-top:4px', textContent: 'Suggested by ' + b.suggested_by }) : null,
         b.note ? el('div', { class: 'meta', style: 'margin-top:4px;font-style:italic', textContent: b.note }) : null,
         el('label', { textContent: 'Your rating' }), rate,
@@ -354,7 +501,7 @@ function openBookForm(b = null) {
   $('#addTitle').textContent = b ? 'Edit book' : 'Add a book';
   $('#addSubmit').textContent = b ? 'Save' : 'Add';
   $('#memberNames').replaceChildren(...Object.values(names).sort().map(n => el('option', { value: n })));
-  if (b) for (const k of ['title', 'author', 'read_on', 'suggested_by', 'note', 'cover_url']) f[k].value = b[k] || '';
+  if (b) for (const k of ['title', 'author', 'read_on', 'pages', 'goodreads_rating', 'suggested_by', 'note', 'cover_url']) f[k].value = b[k] ?? '';
   $('#addErr').textContent = '';
   $('#addDlg').showModal();
 }
@@ -363,12 +510,15 @@ $('#addBtn').onclick = () => openBookForm();
 async function lookupCover(title, author, isbn) {
   isbn = (isbn || '').replace(/[^0-9Xx]/g, '');
   if (isbn) return { cover: `https://covers.openlibrary.org/b/isbn/${isbn}-L.jpg?default=false` };
+  const d = await olSearch(title, author);
+  return { cover: d?.cover_i ? `https://covers.openlibrary.org/b/id/${d.cover_i}-L.jpg` : null, author: d?.author_name?.[0] };
+}
+async function olSearch(title, author) {
   try {
-    const q = new URLSearchParams({ title, limit: '1', fields: 'cover_i,author_name' });
+    const q = new URLSearchParams({ title, limit: '1', fields: 'cover_i,author_name,number_of_pages_median' });
     if (author) q.set('author', author);
-    const d = (await (await fetch('https://openlibrary.org/search.json?' + q)).json()).docs?.[0];
-    return { cover: d?.cover_i ? `https://covers.openlibrary.org/b/id/${d.cover_i}-L.jpg` : null, author: d?.author_name?.[0] };
-  } catch { return {}; }
+    return (await (await fetch('https://openlibrary.org/search.json?' + q)).json()).docs?.[0] || null;
+  } catch { return null; }
 }
 
 $('#addForm').addEventListener('submit', async e => {
@@ -384,6 +534,8 @@ $('#addForm').addEventListener('submit', async e => {
     author: f.author.trim() || found.author || null,
     cover_url: typedCover || found.cover || null,
     read_on: f.read_on || null,
+    pages: f.pages ? Math.round(+f.pages) : null,
+    goodreads_rating: f.goodreads_rating ? +f.goodreads_rating : null,
     suggested_by: f.suggested_by.trim() || null,
     note: f.note.trim() || null,
   };
