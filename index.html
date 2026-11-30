@@ -40,7 +40,7 @@
   .sw .fill { position:absolute; left:0; top:0; overflow:hidden; white-space:nowrap; color:var(--star); }
   .stars .num { color:var(--ink); font-size:.9em; font-variant-numeric:tabular-nums; }
 
-  dialog { border:none; border-radius:10px; padding:24px; width:min(560px,92vw); }
+  dialog { border:none; border-radius:10px; padding:24px; width:min(640px,92vw); max-height:90vh; overflow:auto; }
   dialog::backdrop { background:rgba(0,0,0,.45); }
   .row { display:flex; gap:10px; justify-content:flex-end; margin-top:18px; }
   .detail { display:flex; gap:20px; }
@@ -57,6 +57,10 @@
   .scores td { padding:4px 0; }
   .scores td:last-child { text-align:right; }
   .scores .num { display:inline-block; min-width:2.6em; text-align:right; }
+  .notes { margin-top:16px; border-top:1px solid var(--line); padding-top:12px; }
+  .notes h3 { margin:0 0 8px; font:600 1.05rem Georgia,serif; }
+  .notes-text { white-space:pre-wrap; line-height:1.5; }
+  textarea { font:inherit; width:100%; padding:8px 10px; border:1px solid #ccc; border-radius:6px; resize:vertical; }
   @media (max-width:480px) { .detail { flex-direction:column; } .detail .cover { width:120px; } }
 
   #login { max-width:340px; margin:12vh auto; background:#fff; padding:28px; border-radius:10px; box-shadow:0 2px 12px rgba(0,0,0,.08); }
@@ -91,13 +95,15 @@
 <!-- Add book -->
 <dialog id="addDlg">
   <form id="addForm">
-    <h2 style="margin-top:0;font-family:Georgia,serif">Add a book</h2>
+    <h2 style="margin-top:0;font-family:Georgia,serif" id="addTitle">Add a book</h2>
     <label>Title *</label><input name="title" required>
     <label>Author</label><input name="author">
     <label>ISBN (best way to get the right cover)</label><input name="isbn">
     <label>Date we discussed it</label><input name="read_on" type="date">
+    <label>Suggested by</label><input name="suggested_by" list="memberNames" autocomplete="off">
+    <datalist id="memberNames"></datalist>
     <label>Note (optional, e.g. who did not finish)</label><input name="note">
-    <label>Cover image URL (optional, overrides automatic cover)</label><input name="cover_url" type="url" placeholder="https://...">
+    <label>Cover image URL (optional; leave empty to find a cover automatically)</label><input name="cover_url" type="url" placeholder="https://...">
     <p class="error" id="addErr"></p>
     <div class="row"><button type="button" data-close>Cancel</button><button class="primary" id="addSubmit">Add</button></div>
   </form>
@@ -278,32 +284,56 @@ function renderBook() {
       el('div', {},
         el('h2', { textContent: b.title }),
         el('div', { class: 'meta', textContent: [b.author, fmtDate(b.read_on)].filter(Boolean).join(' · ') }),
+        b.suggested_by ? el('div', { class: 'meta', style: 'margin-top:4px', textContent: 'Suggested by ' + b.suggested_by }) : null,
         b.note ? el('div', { class: 'meta', style: 'margin-top:4px;font-style:italic', textContent: b.note }) : null,
         el('label', { textContent: 'Your rating' }), rate,
         el('div', { style: 'margin-top:14px' }, el('button', { textContent: revealed ? 'Hide scores' : 'Reveal scores', onclick: () => { revealed = !revealed; renderBook(); } })),
       )),
-    scores,
+    revealed ? scores : null,
+    notesSection(b),
     el('div', { class: 'row' },
-      b.added_by === me.id ? el('button', { textContent: 'Delete book', style: 'color:#b00020', onclick: () => deleteBook(b) }) : null,
-      b.added_by === me.id ? el('button', { textContent: 'Change cover', style: 'margin-right:auto', onclick: () => changeCover(b) }) : null,
+      el('button', { textContent: 'Edit details', style: b.added_by === me.id ? '' : 'margin-right:auto', onclick: () => openBookForm(b) }),
+      b.added_by === me.id ? el('button', { textContent: 'Delete book', style: 'margin-right:auto;color:#b00020', onclick: () => deleteBook(b) }) : null,
       el('button', { textContent: 'Close', onclick: () => $('#bookDlg').close() })),
   );
 }
-$('#bookDlg').addEventListener('close', () => { openId = null; revealed = false; });
+$('#bookDlg').addEventListener('close', () => { openId = null; revealed = false; notesDraft = null; });
+
+// ---------- Discussion notes (shared, any member can edit) ----------
+let notesDraft = null;   // text while editing, null otherwise
+const fmtDay = t => new Date(t).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
+function notesSection(b) {
+  const sec = el('div', { class: 'notes' }, el('h3', { textContent: 'Discussion notes' }));
+  if (notesDraft != null) {
+    const ta = el('textarea', { rows: 10, placeholder: 'Themes, favourite quotes, what we argued about...' });
+    ta.value = notesDraft;
+    ta.addEventListener('input', () => { notesDraft = ta.value; });
+    sec.append(ta, el('div', { class: 'row', style: 'margin-top:8px' },
+      el('button', { textContent: 'Cancel', onclick: () => { notesDraft = null; renderBook(); } }),
+      el('button', { class: 'primary', textContent: 'Save notes', onclick: () => saveNotes(b.id) })));
+    setTimeout(() => ta.focus(), 0);
+  } else {
+    sec.append(b.discussion ? el('div', { class: 'notes-text', textContent: b.discussion }) : el('div', { class: 'meta', textContent: 'No notes yet.' }));
+    if (b.discussion && b.discussion_at)
+      sec.append(el('div', { class: 'meta', style: 'font-size:.8rem;margin-top:8px', textContent: `Last edited by ${names[b.discussion_by] || 'someone'}, ${fmtDay(b.discussion_at)}` }));
+    sec.append(el('button', { textContent: b.discussion ? 'Edit notes' : 'Add notes', style: 'margin-top:10px', onclick: () => { notesDraft = b.discussion || ''; renderBook(); } }));
+  }
+  return sec;
+}
+async function saveNotes(bookId) {
+  const { error } = await sb.from('books').update({
+    discussion: notesDraft.trim() || null, discussion_by: me.id, discussion_at: new Date().toISOString(),
+  }).eq('id', bookId);
+  if (error) return alert(error.message);
+  notesDraft = null;
+  await load();
+}
 
 async function setRating(bookId, stars) {
   const q = stars
     ? sb.from('ratings').upsert({ book_id: bookId, user_id: me.id, stars, updated_at: new Date().toISOString() })
     : sb.from('ratings').delete().match({ book_id: bookId, user_id: me.id });
   const { error } = await q;
-  if (error) return alert(error.message);
-  await load();
-}
-async function changeCover(b) {
-  const url = prompt('Paste an image URL for the cover (starting with https://):', b.cover_url || '');
-  if (url == null) return;
-  if (url && !url.trim().startsWith('https://')) return alert('The URL must start with https://');
-  const { error } = await sb.from('books').update({ cover_url: url.trim() || null }).eq('id', b.id);
   if (error) return alert(error.message);
   await load();
 }
@@ -316,7 +346,19 @@ async function deleteBook(b) {
 }
 
 // ---------- Add book ----------
-$('#addBtn').onclick = () => { $('#addForm').reset(); $('#addErr').textContent = ''; $('#addDlg').showModal(); };
+let editingId = null;
+function openBookForm(b = null) {
+  const f = $('#addForm');
+  f.reset();
+  editingId = b ? b.id : null;
+  $('#addTitle').textContent = b ? 'Edit book' : 'Add a book';
+  $('#addSubmit').textContent = b ? 'Save' : 'Add';
+  $('#memberNames').replaceChildren(...Object.values(names).sort().map(n => el('option', { value: n })));
+  if (b) for (const k of ['title', 'author', 'read_on', 'suggested_by', 'note', 'cover_url']) f[k].value = b[k] || '';
+  $('#addErr').textContent = '';
+  $('#addDlg').showModal();
+}
+$('#addBtn').onclick = () => openBookForm();
 
 async function lookupCover(title, author, isbn) {
   isbn = (isbn || '').replace(/[^0-9Xx]/g, '');
@@ -332,17 +374,23 @@ async function lookupCover(title, author, isbn) {
 $('#addForm').addEventListener('submit', async e => {
   e.preventDefault();
   const f = Object.fromEntries(new FormData(e.target));
-  const btn = $('#addSubmit'); btn.disabled = true; btn.textContent = 'Finding cover...';
-  const found = f.cover_url ? {} : await lookupCover(f.title.trim(), f.author.trim(), f.isbn);
-  const { error } = await sb.from('books').insert({
+  const btn = $('#addSubmit'), label = btn.textContent;
+  btn.disabled = true; btn.textContent = 'Saving...';
+  const typedCover = f.cover_url.trim();
+  if (typedCover && !typedCover.startsWith('https://')) { btn.disabled = false; btn.textContent = label; $('#addErr').textContent = 'Cover URL must start with https://'; return; }
+  const found = typedCover ? {} : await lookupCover(f.title.trim(), f.author.trim(), f.isbn);
+  const row = {
     title: f.title.trim(),
     author: f.author.trim() || found.author || null,
-    cover_url: f.cover_url.trim() || found.cover || null,
+    cover_url: typedCover || found.cover || null,
     read_on: f.read_on || null,
+    suggested_by: f.suggested_by.trim() || null,
     note: f.note.trim() || null,
-    added_by: me.id,
-  });
-  btn.disabled = false; btn.textContent = 'Add';
+  };
+  const { error } = editingId
+    ? await sb.from('books').update(row).eq('id', editingId)
+    : await sb.from('books').insert({ ...row, added_by: me.id });
+  btn.disabled = false; btn.textContent = label;
   if (error) { $('#addErr').textContent = error.message; return; }
   $('#addDlg').close();
   await load();
