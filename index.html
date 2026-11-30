@@ -19,8 +19,8 @@
   .hidden { display:none !important; }
   .error { color:#b00020; font-size:.9rem; min-height:1.2em; }
 
-  /* Grid: 6 per row on desktop */
-  .grid { display:grid; grid-template-columns:repeat(6,1fr); gap:22px; }
+  /* Grid: 5 per row on desktop */
+  .grid { display:grid; grid-template-columns:repeat(5,1fr); gap:26px; }
   @media (max-width:1000px) { .grid { grid-template-columns:repeat(4,1fr); } }
   @media (max-width:640px)  { .grid { grid-template-columns:repeat(3,1fr); gap:12px; } main { padding:14px; } }
   @media (max-width:400px)  { .grid { grid-template-columns:repeat(2,1fr); } }
@@ -30,11 +30,15 @@
   .book:hover .cover { transform:translateY(-3px); }
   .book .t { margin-top:6px; font-size:.85rem; line-height:1.25; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; }
   .book .mine { font-size:.8rem; }
+  .book .date { font-size:.78rem; color:var(--muted); margin-top:2px; }
   .badge { position:absolute; top:6px; right:6px; background:rgba(0,0,0,.78); color:#fff; border-radius:12px; padding:2px 8px; font-size:.8rem; }
   .empty { color:var(--muted); text-align:center; padding:60px 0; }
 
-  .stars { color:var(--star); letter-spacing:1px; white-space:nowrap; }
-  .stars .off { color:#ccc; }
+  .stars { white-space:nowrap; display:inline-flex; align-items:center; gap:6px; }
+  .sw { position:relative; display:inline-block; letter-spacing:1px; line-height:1; }
+  .sw .base { color:#ccc; }
+  .sw .fill { position:absolute; left:0; top:0; overflow:hidden; white-space:nowrap; color:var(--star); }
+  .stars .num { color:var(--ink); font-size:.9em; font-variant-numeric:tabular-nums; }
 
   dialog { border:none; border-radius:10px; padding:24px; width:min(560px,92vw); }
   dialog::backdrop { background:rgba(0,0,0,.45); }
@@ -43,13 +47,16 @@
   .detail .cover { width:140px; flex:none; }
   .detail h2 { margin:0 0 4px; font:600 1.3rem Georgia,serif; }
   .detail .meta { color:var(--muted); font-size:.9rem; }
-  .rate button { border:none; background:none; padding:0 2px; font-size:1.9rem; color:#ccc; line-height:1; }
-  .rate button.lit { color:var(--star); }
+  .rate { display:flex; align-items:center; gap:12px; }
+  .rate .sw { font-size:2rem; cursor:pointer; letter-spacing:3px; user-select:none; touch-action:none; }
+  .rate .num { font-size:1.1rem; min-width:4.5em; }
+  .rate .clear { border:none; background:none; color:var(--muted); text-decoration:underline; padding:0; font-size:.85rem; }
   .scores { margin-top:16px; border-top:1px solid var(--line); padding-top:12px; }
   .scores .avg { font-size:1.1rem; margin-bottom:8px; }
   .scores table { width:100%; border-collapse:collapse; font-size:.95rem; }
   .scores td { padding:4px 0; }
-  .scores td:last-child { text-align:right; color:var(--muted); }
+  .scores td:last-child { text-align:right; }
+  .scores .num { display:inline-block; min-width:2.6em; text-align:right; }
   @media (max-width:480px) { .detail { flex-direction:column; } .detail .cover { width:120px; } }
 
   #login { max-width:340px; margin:12vh auto; background:#fff; padding:28px; border-radius:10px; box-shadow:0 2px 12px rgba(0,0,0,.08); }
@@ -133,10 +140,30 @@ function el(tag, props = {}, ...kids) {
   for (const k of kids) if (k != null) e.append(k);
   return e;
 }
+const fmtR = n => String(Number(n));   // 4, 4.5, 3.75
+function starRow(n) {
+  const fill = el('span', { class: 'fill', textContent: '★★★★★' });
+  fill.style.width = (n / 5 * 100) + '%';
+  return el('span', { class: 'sw' }, el('span', { class: 'base', textContent: '★★★★★' }), fill);
+}
 function starsEl(n) {
-  const s = el('span', { class: 'stars' });
-  for (let i = 1; i <= 5; i++) s.append(el('span', { class: i <= n ? '' : 'off', textContent: '★' }));
-  return s;
+  return el('span', { class: 'stars' }, starRow(n), el('span', { class: 'num', textContent: fmtR(n) }));
+}
+// Rating input in quarter steps: hover to preview, click or tap to save.
+function rateInput(bookId, mine) {
+  const row = starRow(mine);
+  const fill = row.querySelector('.fill');
+  const num = el('span', { class: 'num', textContent: mine ? fmtR(mine) : 'Not rated' });
+  const valueAt = e => {
+    const r = row.getBoundingClientRect();
+    return Math.min(5, Math.max(0.25, Math.ceil((e.clientX - r.left) / r.width * 20) / 4));
+  };
+  const show = v => { fill.style.width = (v / 5 * 100) + '%'; num.textContent = v ? fmtR(v) : 'Not rated'; };
+  row.addEventListener('pointermove', e => show(valueAt(e)));
+  row.addEventListener('pointerleave', () => show(mine));
+  row.addEventListener('click', e => setRating(bookId, valueAt(e)));
+  return el('div', { class: 'rate' }, row, num,
+    mine ? el('button', { class: 'clear', textContent: 'Clear', onclick: () => setRating(bookId, 0) }) : null);
 }
 function coverEl(b) {
   const ph = () => el('div', { class: 'cover', textContent: b.title });
@@ -181,7 +208,7 @@ async function load() {
   ]);
   const err = b.error || r.error || p.error;
   if (err) { alert('Could not load data: ' + err.message); return; }
-  books = b.data; ratings = r.data;
+  books = b.data; ratings = r.data.map(x => ({ ...x, stars: Number(x.stars) }));
   names = Object.fromEntries(p.data.map(x => [x.id, x.display_name]));
   renderGrid();
   if (openId != null) renderBook();
@@ -214,6 +241,7 @@ function renderGrid() {
       showAvg && avg != null ? el('span', { class: 'badge', textContent: '★ ' + avg.toFixed(2) }) : null,
       el('div', { class: 't', textContent: b.title }),
       el('div', { class: 'mine' }, mine ? starsEl(mine) : el('span', { style: 'color:var(--muted)', textContent: 'Not rated' })),
+      b.read_on ? el('div', { class: 'date', textContent: fmtDate(b.read_on) }) : null,
     ));
   }
 }
@@ -231,10 +259,7 @@ function renderBook() {
   if (!b) { $('#bookDlg').close(); return; }
   const mine = myRating(b.id);
 
-  const rate = el('div', { class: 'rate' });
-  for (let i = 1; i <= 5; i++) {
-    rate.append(el('button', { class: i <= mine ? 'lit' : '', textContent: '★', title: i === mine ? 'Click again to remove' : `${i} star${i > 1 ? 's' : ''}`, onclick: () => setRating(b.id, i === mine ? 0 : i) }));
-  }
+  const rate = rateInput(b.id, mine);
 
   const rs = ratingsFor(b.id);
   const scores = el('div', { class: 'scores' });
@@ -243,7 +268,7 @@ function renderBook() {
     scores.append(el('div', { class: 'avg' }, avg == null ? 'No ratings yet.' : el('span', {}, el('b', { textContent: avg.toFixed(2) }), ` average from ${rs.length} member${rs.length > 1 ? 's' : ''}`)));
     const t = el('table');
     [...rs].sort((a, c) => c.stars - a.stars).forEach(r =>
-      t.append(el('tr', {}, el('td', { textContent: names[r.user_id] || 'Someone' }), el('td', {}, starsEl(r.stars)), el('td', { textContent: r.stars }))));
+      t.append(el('tr', {}, el('td', { textContent: names[r.user_id] || 'Someone' }), el('td', {}, starsEl(r.stars)))));
     scores.append(t);
   }
 
