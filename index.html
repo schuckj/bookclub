@@ -63,6 +63,17 @@
   textarea { font:inherit; width:100%; padding:8px 10px; border:1px solid #ccc; border-radius:6px; resize:vertical; }
   @media (max-width:480px) { .detail { flex-direction:column; } .detail .cover { width:120px; } }
 
+  /* Currently reading */
+  #current { display:flex; justify-content:center; margin:8px 0 40px; }
+  .cur { display:flex; gap:32px; align-items:center; }
+  .cur .cover { width:315px; max-width:60vw; cursor:pointer; flex:none; }
+  .cur .lab { text-transform:uppercase; letter-spacing:.12em; font-size:.75rem; color:var(--accent); font-weight:600; }
+  .cur h2 { font:600 1.9rem Georgia,serif; margin:6px 0 6px; }
+  .cur .finish { display:flex; gap:8px; align-items:center; margin-top:20px; flex-wrap:wrap; }
+  .cur .finish input { width:auto; }
+  .cur-empty { border:2px dashed #d6cfc2; border-radius:10px; padding:28px 40px; color:var(--muted); text-align:center; }
+  .section-h { font:600 1.15rem Georgia,serif; margin:0 0 16px; padding-bottom:6px; border-bottom:1px solid var(--line); }
+  @media (max-width:640px) { .cur { flex-direction:column; text-align:center; gap:16px; } .cur .finish { justify-content:center; } }
   /* Tabs */
   .tabs { display:flex; gap:4px; margin-right:auto; }
   .tabs button { border:none; background:none; padding:6px 10px; color:var(--muted); border-bottom:2px solid transparent; border-radius:0; }
@@ -118,7 +129,14 @@
     </span>
     <button id="accountBtn">Account</button>
   </header>
-  <main><div id="grid" class="grid"></div><div id="stats" class="hidden"></div></main>
+  <main>
+    <div id="booksView">
+      <section id="current"></section>
+      <h2 class="section-h">Read</h2>
+      <div id="grid" class="grid"></div>
+    </div>
+    <div id="stats" class="hidden"></div>
+  </main>
 </div>
 
 <!-- Book detail -->
@@ -131,7 +149,8 @@
     <label>Title *</label><input name="title" required>
     <label>Author</label><input name="author">
     <label>ISBN (best way to get the right cover)</label><input name="isbn">
-    <label>Date we discussed it</label><input name="read_on" type="date">
+    <label style="display:flex;gap:8px;align-items:center;color:var(--ink);margin-top:14px"><input name="is_current" type="checkbox" style="width:auto"> We're reading this right now</label>
+    <label>Date we finished it (leave empty while reading)</label><input name="read_on" type="date">
     <div style="display:flex;gap:12px">
       <div style="flex:1"><label>Pages (filled in automatically if empty)</label><input name="pages" type="number" min="1" step="1"></div>
       <div style="flex:1"><label>Goodreads rating (e.g. 4.12)</label><input name="goodreads_rating" type="number" min="0" max="5" step="0.01"></div>
@@ -277,14 +296,49 @@ async function fillMissing() {
 }
 
 // ---------- Grid ----------
+function openDetail(id) { openId = id; renderBook(); $('#bookDlg').showModal(); }
+const todayISO = () => { const d = new Date(); return new Date(d - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10); };
+
+function renderCurrent() {
+  const box = $('#current');
+  const cur = books.find(b => b.is_current);
+  if (!cur) {
+    box.replaceChildren(el('div', { class: 'cur-empty' },
+      el('div', { textContent: 'No book in progress.' }),
+      el('button', { textContent: '+ Add the book we\u2019re reading now', style: 'margin-top:10px', onclick: () => openBookForm(null, true) })));
+    return;
+  }
+  const date = el('input', { type: 'date' }); date.value = todayISO();
+  const cov = coverEl(cur); cov.addEventListener('click', () => openDetail(cur.id));
+  box.replaceChildren(el('div', { class: 'cur' }, cov,
+    el('div', {},
+      el('div', { class: 'lab', textContent: 'Currently reading' }),
+      el('h2', { textContent: cur.title }),
+      el('div', { class: 'meta', textContent: [cur.author, cur.pages ? cur.pages + ' pages' : null].filter(Boolean).join(' · ') }),
+      cur.suggested_by ? el('div', { class: 'meta', style: 'margin-top:4px', textContent: 'Suggested by ' + cur.suggested_by }) : null,
+      el('div', { class: 'finish' },
+        el('span', { class: 'meta', textContent: 'Finished on' }), date,
+        el('button', { class: 'primary', textContent: '\u2713 Mark as read', onclick: () => finishCurrent(cur, date.value) })),
+      el('button', { textContent: 'Details & notes', style: 'margin-top:10px', onclick: () => openDetail(cur.id) }))));
+}
+async function finishCurrent(b, d) {
+  if (!d) return alert('Pick the date you finished it.');
+  if (!confirm(`Move "${b.title}" to the read books, finished on ${new Date(d + 'T00:00').toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' })}?`)) return;
+  const { error } = await sb.from('books').update({ is_current: false, read_on: d }).eq('id', b.id);
+  if (error) return alert(error.message);
+  await load();
+}
+
 function renderGrid() {
+  renderCurrent();
   const g = $('#grid');
   g.replaceChildren();
-  if (!books.length) { g.append(el('p', { class: 'empty', textContent: 'No books yet. Add the first one!', style: 'grid-column:1/-1' })); return; }
-  for (const b of books) {
+  const readBooks = books.filter(b => !b.is_current);
+  if (!readBooks.length) { g.append(el('p', { class: 'empty', textContent: 'No books yet. Add the first one!', style: 'grid-column:1/-1' })); return; }
+  for (const b of readBooks) {
     const mine = myRating(b.id);
     const avg = avgOf(ratingsFor(b.id));
-    g.append(el('div', { class: 'book', onclick: () => { openId = b.id; renderBook(); $('#bookDlg').showModal(); } },
+    g.append(el('div', { class: 'book', onclick: () => openDetail(b.id) },
       coverEl(b),
       showAvg && avg != null ? el('span', { class: 'badge', textContent: '★ ' + avg.toFixed(2) }) : null,
       el('div', { class: 't', textContent: b.title }),
@@ -296,7 +350,7 @@ function renderGrid() {
 // ---------- Tabs ----------
 let tab = location.hash === '#stats' ? 'stats' : 'books';
 function applyTab() {
-  $('#grid').classList.toggle('hidden', tab !== 'books');
+  $('#booksView').classList.toggle('hidden', tab !== 'books');
   $('#stats').classList.toggle('hidden', tab !== 'stats');
   $('#bookActions').style.display = tab === 'books' ? 'flex' : 'none';
   document.querySelectorAll('[data-tab]').forEach(b => b.classList.toggle('on', b.dataset.tab === tab));
@@ -320,23 +374,24 @@ function panel(title, sub, ...content) {
 function th(...cols) { return el('tr', {}, ...cols.map(c => el('th', { class: c.startsWith('#') ? 'n' : '', textContent: c.replace(/^#/, '') }))); }
 
 function renderStats() {
+  const done = books.filter(b => !b.is_current);
   const box = $('#stats');
-  const clubAvg = new Map(books.map(b => [b.id, avgOf(ratingsFor(b.id))]));
-  const rated = books.filter(b => clubAvg.get(b.id) != null);
+  const clubAvg = new Map(done.map(b => [b.id, avgOf(ratingsFor(b.id))]));
+  const rated = done.filter(b => clubAvg.get(b.id) != null);
   const overall = rated.length ? rated.reduce((a, b) => a + clubAvg.get(b.id), 0) / rated.length : null;
-  const withPages = books.filter(b => b.pages > 0);
+  const withPages = done.filter(b => b.pages > 0);
   const totalPages = withPages.reduce((a, b) => a + b.pages, 0);
   const longest = withPages.reduce((m, b) => (!m || b.pages > m.pages ? b : m), null);
   const shortest = withPages.reduce((m, b) => (!m || b.pages < m.pages ? b : m), null);
 
   // Tiles
   const tiles = el('div', { class: 'tiles' },
-    tile('Books read', String(books.length), books.length ? `since ${fmtDate(books.map(b => b.read_on).filter(Boolean).sort()[0])}` : ''),
+    tile('Books read', String(done.length), done.length ? `since ${fmtDate(done.map(b => b.read_on).filter(Boolean).sort()[0])}` : ''),
     tile('Club average', overall == null ? 'n/a' : f2(overall), `across ${rated.length} rated book${rated.length === 1 ? '' : 's'}`),
     tile('Average length', withPages.length ? Math.round(totalPages / withPages.length) + ' p.' : 'n/a',
       longest ? `longest: ${longest.title} (${longest.pages}), shortest: ${shortest.title} (${shortest.pages})` : ''),
     tile('Pages read', withPages.length ? totalPages.toLocaleString('en-GB') : 'n/a',
-      withPages.length < books.length ? `page count known for ${withPages.length} of ${books.length} books` : 'all books'),
+      withPages.length < done.length ? `page count known for ${withPages.length} of ${done.length} books` : 'all books'),
   );
 
   // Who picks the best books?
@@ -425,7 +480,7 @@ function renderBook() {
     scores.append(t);
   }
 
-    $('#bookBody').replaceChildren(...[
+  $('#bookBody').replaceChildren(...[
     el('div', { class: 'detail' },
       coverEl(b),
       el('div', {},
@@ -442,7 +497,7 @@ function renderBook() {
       el('button', { textContent: 'Edit details', style: b.added_by === me.id ? '' : 'margin-right:auto', onclick: () => openBookForm(b) }),
       b.added_by === me.id ? el('button', { textContent: 'Delete book', style: 'margin-right:auto;color:#b00020', onclick: () => deleteBook(b) }) : null,
       el('button', { textContent: 'Close', onclick: () => $('#bookDlg').close() })),
-    ].filter(Boolean));
+  ].filter(Boolean));
 }
 $('#bookDlg').addEventListener('close', () => { openId = null; revealed = false; notesDraft = null; });
 
@@ -494,7 +549,7 @@ async function deleteBook(b) {
 
 // ---------- Add book ----------
 let editingId = null;
-function openBookForm(b = null) {
+function openBookForm(b = null, current = false) {
   const f = $('#addForm');
   f.reset();
   editingId = b ? b.id : null;
@@ -502,6 +557,7 @@ function openBookForm(b = null) {
   $('#addSubmit').textContent = b ? 'Save' : 'Add';
   $('#memberNames').replaceChildren(...Object.values(names).sort().map(n => el('option', { value: n })));
   if (b) for (const k of ['title', 'author', 'read_on', 'pages', 'goodreads_rating', 'suggested_by', 'note', 'cover_url']) f[k].value = b[k] ?? '';
+  f.is_current.checked = b ? !!b.is_current : current;
   $('#addErr').textContent = '';
   $('#addDlg').showModal();
 }
@@ -537,8 +593,14 @@ $('#addForm').addEventListener('submit', async e => {
     pages: f.pages ? Math.round(+f.pages) : null,
     goodreads_rating: f.goodreads_rating ? +f.goodreads_rating : null,
     suggested_by: f.suggested_by.trim() || null,
+    is_current: e.target.is_current.checked,
     note: f.note.trim() || null,
   };
+  if (row.is_current) {   // only one book can be the current one
+    let q = sb.from('books').update({ is_current: false }).eq('is_current', true);
+    if (editingId) q = q.neq('id', editingId);
+    await q;
+  }
   const { error } = editingId
     ? await sb.from('books').update(row).eq('id', editingId)
     : await sb.from('books').insert({ ...row, added_by: me.id });
