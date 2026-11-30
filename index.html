@@ -425,7 +425,7 @@ function renderBook() {
     scores.append(t);
   }
 
-  $('#bookBody').replaceChildren(
+    $('#bookBody').replaceChildren(...[
     el('div', { class: 'detail' },
       coverEl(b),
       el('div', {},
@@ -442,7 +442,7 @@ function renderBook() {
       el('button', { textContent: 'Edit details', style: b.added_by === me.id ? '' : 'margin-right:auto', onclick: () => openBookForm(b) }),
       b.added_by === me.id ? el('button', { textContent: 'Delete book', style: 'margin-right:auto;color:#b00020', onclick: () => deleteBook(b) }) : null,
       el('button', { textContent: 'Close', onclick: () => $('#bookDlg').close() })),
-  );
+    ].filter(Boolean));
 }
 $('#bookDlg').addEventListener('close', () => { openId = null; revealed = false; notesDraft = null; });
 
