@@ -1,0 +1,331 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Book Club</title>
+<style>
+  :root { --bg:#f7f4ef; --ink:#222; --muted:#777; --line:#e3ddd3; --accent:#b5562f; --star:#e8a33d; }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; background:var(--bg); color:var(--ink); }
+  header { display:flex; align-items:center; gap:10px; flex-wrap:wrap; padding:14px 24px; background:#fff; border-bottom:1px solid var(--line); position:sticky; top:0; z-index:5; }
+  header h1 { margin:0 auto 0 0; font:600 1.35rem Georgia,serif; }
+  button { font:inherit; cursor:pointer; border:1px solid #ccc; background:#fff; border-radius:6px; padding:6px 12px; }
+  button.primary { background:var(--accent); border-color:var(--accent); color:#fff; }
+  button.on { background:#222; border-color:#222; color:#fff; }
+  input { font:inherit; padding:8px 10px; border:1px solid #ccc; border-radius:6px; width:100%; }
+  label { display:block; font-size:.85rem; color:var(--muted); margin:10px 0 4px; }
+  main { max-width:1200px; margin:0 auto; padding:24px; }
+  .hidden { display:none !important; }
+  .error { color:#b00020; font-size:.9rem; min-height:1.2em; }
+
+  /* Grid: 6 per row on desktop */
+  .grid { display:grid; grid-template-columns:repeat(6,1fr); gap:22px; }
+  @media (max-width:1000px) { .grid { grid-template-columns:repeat(4,1fr); } }
+  @media (max-width:640px)  { .grid { grid-template-columns:repeat(3,1fr); gap:12px; } main { padding:14px; } }
+  @media (max-width:400px)  { .grid { grid-template-columns:repeat(2,1fr); } }
+  .book { position:relative; cursor:pointer; }
+  .cover { display:flex; align-items:center; justify-content:center; width:100%; aspect-ratio:2/3; object-fit:cover; border-radius:4px; background:#d9d2c5; box-shadow:0 2px 8px rgba(0,0,0,.15); padding:8px; text-align:center; font:.9rem Georgia,serif; color:#555; transition:transform .15s; }
+  img.cover { padding:0; }
+  .book:hover .cover { transform:translateY(-3px); }
+  .book .t { margin-top:6px; font-size:.85rem; line-height:1.25; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; }
+  .book .mine { font-size:.8rem; }
+  .badge { position:absolute; top:6px; right:6px; background:rgba(0,0,0,.78); color:#fff; border-radius:12px; padding:2px 8px; font-size:.8rem; }
+  .empty { color:var(--muted); text-align:center; padding:60px 0; }
+
+  .stars { color:var(--star); letter-spacing:1px; white-space:nowrap; }
+  .stars .off { color:#ccc; }
+
+  dialog { border:none; border-radius:10px; padding:24px; width:min(560px,92vw); }
+  dialog::backdrop { background:rgba(0,0,0,.45); }
+  .row { display:flex; gap:10px; justify-content:flex-end; margin-top:18px; }
+  .detail { display:flex; gap:20px; }
+  .detail .cover { width:140px; flex:none; }
+  .detail h2 { margin:0 0 4px; font:600 1.3rem Georgia,serif; }
+  .detail .meta { color:var(--muted); font-size:.9rem; }
+  .rate button { border:none; background:none; padding:0 2px; font-size:1.9rem; color:#ccc; line-height:1; }
+  .rate button.lit { color:var(--star); }
+  .scores { margin-top:16px; border-top:1px solid var(--line); padding-top:12px; }
+  .scores .avg { font-size:1.1rem; margin-bottom:8px; }
+  .scores table { width:100%; border-collapse:collapse; font-size:.95rem; }
+  .scores td { padding:4px 0; }
+  .scores td:last-child { text-align:right; color:var(--muted); }
+  @media (max-width:480px) { .detail { flex-direction:column; } .detail .cover { width:120px; } }
+
+  #login { max-width:340px; margin:12vh auto; background:#fff; padding:28px; border-radius:10px; box-shadow:0 2px 12px rgba(0,0,0,.08); }
+  #login h1 { font:600 1.5rem Georgia,serif; margin:0 0 6px; }
+</style>
+</head>
+<body>
+
+<!-- Login -->
+<form id="login" class="hidden">
+  <h1>Book Club</h1>
+  <label>Email</label><input id="loginEmail" type="email" required autocomplete="username">
+  <label>Password</label><input id="loginPw" type="password" required autocomplete="current-password">
+  <p class="error" id="loginErr"></p>
+  <button class="primary" style="width:100%">Log in</button>
+</form>
+
+<!-- App -->
+<div id="app" class="hidden">
+  <header>
+    <h1>Book Club</h1>
+    <button id="avgToggle">Show averages</button>
+    <button id="addBtn" class="primary">+ Add book</button>
+    <button id="accountBtn">Account</button>
+  </header>
+  <main><div id="grid" class="grid"></div></main>
+</div>
+
+<!-- Book detail -->
+<dialog id="bookDlg"><div id="bookBody"></div></dialog>
+
+<!-- Add book -->
+<dialog id="addDlg">
+  <form id="addForm">
+    <h2 style="margin-top:0;font-family:Georgia,serif">Add a book</h2>
+    <label>Title *</label><input name="title" required>
+    <label>Author</label><input name="author">
+    <label>ISBN (best way to get the right cover)</label><input name="isbn">
+    <label>Date we discussed it</label><input name="read_on" type="date">
+    <label>Cover image URL (optional, overrides automatic cover)</label><input name="cover_url" type="url" placeholder="https://...">
+    <p class="error" id="addErr"></p>
+    <div class="row"><button type="button" data-close>Cancel</button><button class="primary" id="addSubmit">Add</button></div>
+  </form>
+</dialog>
+
+<!-- Account / first-time name -->
+<dialog id="acctDlg">
+  <form id="acctForm">
+    <h2 style="margin-top:0;font-family:Georgia,serif" id="acctTitle">Account</h2>
+    <label>Your name (shown to the club)</label><input name="name" required maxlength="40">
+    <div id="pwBlock">
+      <label>New password (leave empty to keep current)</label><input name="pw" type="password" minlength="6" autocomplete="new-password">
+    </div>
+    <p class="error" id="acctErr"></p>
+    <div class="row">
+      <button type="button" id="logoutBtn" style="margin-right:auto">Log out</button>
+      <button type="button" data-close id="acctCancel">Cancel</button>
+      <button class="primary">Save</button>
+    </div>
+  </form>
+</dialog>
+
+<script type="module">
+import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
+
+// ======= PASTE YOUR SUPABASE VALUES HERE (see SETUP.md) =======
+const SUPABASE_URL = 'https://vxrofcvfevtfkvktqojk.supabase.co';
+const SUPABASE_KEY = 'sb_publishable_TiNZonDajJdLFw5LtCT8kg_3tseV1zq';
+// ===============================================================
+
+const sb = createClient(SUPABASE_URL, SUPABASE_KEY);
+const $ = s => document.querySelector(s);
+let me = null, books = [], ratings = [], names = {}, showAvg = false, openId = null;
+
+function el(tag, props = {}, ...kids) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(props)) {
+    if (k === 'class') e.className = v; else if (k.startsWith('on')) e.addEventListener(k.slice(2), v); else e[k] = v;
+  }
+  for (const k of kids) if (k != null) e.append(k);
+  return e;
+}
+function starsEl(n) {
+  const s = el('span', { class: 'stars' });
+  for (let i = 1; i <= 5; i++) s.append(el('span', { class: i <= n ? '' : 'off', textContent: '★' }));
+  return s;
+}
+function coverEl(b) {
+  const ph = () => el('div', { class: 'cover', textContent: b.title });
+  if (!b.cover_url || !b.cover_url.startsWith('https://')) return ph();
+  const img = el('img', { class: 'cover', src: b.cover_url, alt: b.title, loading: 'lazy' });
+  img.onerror = () => img.replaceWith(ph());
+  return img;
+}
+const ratingsFor = id => ratings.filter(r => r.book_id === id);
+const myRating = id => ratingsFor(id).find(r => r.user_id === me.id)?.stars ?? 0;
+const avgOf = rs => rs.length ? rs.reduce((a, r) => a + r.stars, 0) / rs.length : null;
+const fmtDate = d => d ? new Date(d + 'T00:00').toLocaleDateString(undefined, { month: 'long', year: 'numeric' }) : '';
+
+// ---------- Auth ----------
+sb.auth.onAuthStateChange((_evt, session) => {
+  const id = session?.user?.id ?? null;
+  if (id !== (me?.id ?? null) || !me) setTimeout(() => start(session), 0);
+});
+
+async function start(session) {
+  me = session?.user ?? null;
+  $('#login').classList.toggle('hidden', !!me);
+  $('#app').classList.toggle('hidden', !me);
+  if (!me) return;
+  await load();
+  if (!names[me.id]) openAccount(true);
+}
+
+$('#login').addEventListener('submit', async e => {
+  e.preventDefault();
+  $('#loginErr').textContent = '';
+  const { error } = await sb.auth.signInWithPassword({ email: $('#loginEmail').value.trim(), password: $('#loginPw').value });
+  if (error) $('#loginErr').textContent = error.message;
+});
+
+// ---------- Data ----------
+async function load() {
+  const [b, r, p] = await Promise.all([
+    sb.from('books').select('*').order('read_on', { ascending: false, nullsFirst: false }).order('created_at', { ascending: false }),
+    sb.from('ratings').select('book_id,user_id,stars'),
+    sb.from('profiles').select('id,display_name'),
+  ]);
+  const err = b.error || r.error || p.error;
+  if (err) { alert('Could not load data: ' + err.message); return; }
+  books = b.data; ratings = r.data;
+  names = Object.fromEntries(p.data.map(x => [x.id, x.display_name]));
+  renderGrid();
+  if (openId != null) renderBook();
+}
+
+// ---------- Grid ----------
+function renderGrid() {
+  const g = $('#grid');
+  g.replaceChildren();
+  if (!books.length) { g.append(el('p', { class: 'empty', textContent: 'No books yet. Add the first one!', style: 'grid-column:1/-1' })); return; }
+  for (const b of books) {
+    const mine = myRating(b.id);
+    const avg = avgOf(ratingsFor(b.id));
+    g.append(el('div', { class: 'book', onclick: () => { openId = b.id; renderBook(); $('#bookDlg').showModal(); } },
+      coverEl(b),
+      showAvg && avg != null ? el('span', { class: 'badge', textContent: '★ ' + avg.toFixed(2) }) : null,
+      el('div', { class: 't', textContent: b.title }),
+      el('div', { class: 'mine' }, mine ? starsEl(mine) : el('span', { style: 'color:var(--muted)', textContent: 'Not rated' })),
+    ));
+  }
+}
+$('#avgToggle').onclick = () => {
+  showAvg = !showAvg;
+  $('#avgToggle').classList.toggle('on', showAvg);
+  $('#avgToggle').textContent = showAvg ? 'Hide averages' : 'Show averages';
+  renderGrid();
+};
+
+// ---------- Book detail ----------
+let revealed = false;
+function renderBook() {
+  const b = books.find(x => x.id === openId);
+  if (!b) { $('#bookDlg').close(); return; }
+  const mine = myRating(b.id);
+
+  const rate = el('div', { class: 'rate' });
+  for (let i = 1; i <= 5; i++) {
+    rate.append(el('button', { class: i <= mine ? 'lit' : '', textContent: '★', title: i === mine ? 'Click again to remove' : `${i} star${i > 1 ? 's' : ''}`, onclick: () => setRating(b.id, i === mine ? 0 : i) }));
+  }
+
+  const rs = ratingsFor(b.id);
+  const scores = el('div', { class: 'scores' });
+  if (revealed) {
+    const avg = avgOf(rs);
+    scores.append(el('div', { class: 'avg' }, avg == null ? 'No ratings yet.' : el('span', {}, el('b', { textContent: avg.toFixed(2) }), ` average from ${rs.length} member${rs.length > 1 ? 's' : ''}`)));
+    const t = el('table');
+    [...rs].sort((a, c) => c.stars - a.stars).forEach(r =>
+      t.append(el('tr', {}, el('td', { textContent: names[r.user_id] || 'Someone' }), el('td', {}, starsEl(r.stars)), el('td', { textContent: r.stars }))));
+    scores.append(t);
+  }
+
+  $('#bookBody').replaceChildren(
+    el('div', { class: 'detail' },
+      coverEl(b),
+      el('div', {},
+        el('h2', { textContent: b.title }),
+        el('div', { class: 'meta', textContent: [b.author, fmtDate(b.read_on)].filter(Boolean).join(' · ') }),
+        el('label', { textContent: 'Your rating' }), rate,
+        el('div', { style: 'margin-top:14px' }, el('button', { textContent: revealed ? 'Hide scores' : 'Reveal scores', onclick: () => { revealed = !revealed; renderBook(); } })),
+      )),
+    scores,
+    el('div', { class: 'row' },
+      b.added_by === me.id ? el('button', { textContent: 'Delete book', style: 'margin-right:auto;color:#b00020', onclick: () => deleteBook(b) }) : null,
+      el('button', { textContent: 'Close', onclick: () => $('#bookDlg').close() })),
+  );
+}
+$('#bookDlg').addEventListener('close', () => { openId = null; revealed = false; });
+
+async function setRating(bookId, stars) {
+  const q = stars
+    ? sb.from('ratings').upsert({ book_id: bookId, user_id: me.id, stars, updated_at: new Date().toISOString() })
+    : sb.from('ratings').delete().match({ book_id: bookId, user_id: me.id });
+  const { error } = await q;
+  if (error) return alert(error.message);
+  await load();
+}
+async function deleteBook(b) {
+  if (!confirm(`Delete "${b.title}" and all its ratings?`)) return;
+  const { error } = await sb.from('books').delete().eq('id', b.id);
+  if (error) return alert(error.message);
+  $('#bookDlg').close();
+  await load();
+}
+
+// ---------- Add book ----------
+$('#addBtn').onclick = () => { $('#addForm').reset(); $('#addErr').textContent = ''; $('#addDlg').showModal(); };
+
+async function lookupCover(title, author, isbn) {
+  isbn = (isbn || '').replace(/[^0-9Xx]/g, '');
+  if (isbn) return { cover: `https://covers.openlibrary.org/b/isbn/${isbn}-L.jpg?default=false` };
+  try {
+    const q = new URLSearchParams({ title, limit: '1', fields: 'cover_i,author_name' });
+    if (author) q.set('author', author);
+    const d = (await (await fetch('https://openlibrary.org/search.json?' + q)).json()).docs?.[0];
+    return { cover: d?.cover_i ? `https://covers.openlibrary.org/b/id/${d.cover_i}-L.jpg` : null, author: d?.author_name?.[0] };
+  } catch { return {}; }
+}
+
+$('#addForm').addEventListener('submit', async e => {
+  e.preventDefault();
+  const f = Object.fromEntries(new FormData(e.target));
+  const btn = $('#addSubmit'); btn.disabled = true; btn.textContent = 'Finding cover...';
+  const found = f.cover_url ? {} : await lookupCover(f.title.trim(), f.author.trim(), f.isbn);
+  const { error } = await sb.from('books').insert({
+    title: f.title.trim(),
+    author: f.author.trim() || found.author || null,
+    cover_url: f.cover_url.trim() || found.cover || null,
+    read_on: f.read_on || null,
+    added_by: me.id,
+  });
+  btn.disabled = false; btn.textContent = 'Add';
+  if (error) { $('#addErr').textContent = error.message; return; }
+  $('#addDlg').close();
+  await load();
+});
+
+// ---------- Account ----------
+function openAccount(firstTime = false) {
+  const f = $('#acctForm');
+  f.reset();
+  f.name.value = names[me.id] || '';
+  $('#acctTitle').textContent = firstTime ? 'Welcome! What should we call you?' : 'Account';
+  $('#pwBlock').classList.toggle('hidden', firstTime);
+  $('#acctCancel').classList.toggle('hidden', firstTime);
+  $('#logoutBtn').classList.toggle('hidden', firstTime);
+  $('#acctErr').textContent = '';
+  $('#acctDlg').showModal();
+}
+$('#accountBtn').onclick = () => openAccount(false);
+$('#acctDlg').addEventListener('cancel', e => { if (!names[me?.id]) e.preventDefault(); });
+$('#acctForm').addEventListener('submit', async e => {
+  e.preventDefault();
+  const f = e.target;
+  const { error } = await sb.from('profiles').upsert({ id: me.id, display_name: f.name.value.trim() });
+  if (error) { $('#acctErr').textContent = error.message; return; }
+  if (f.pw.value) {
+    const { error: pwErr } = await sb.auth.updateUser({ password: f.pw.value });
+    if (pwErr) { $('#acctErr').textContent = pwErr.message; return; }
+  }
+  $('#acctDlg').close();
+  await load();
+});
+$('#logoutBtn').onclick = async () => { $('#acctDlg').close(); await sb.auth.signOut(); };
+
+document.querySelectorAll('[data-close]').forEach(b => b.onclick = () => b.closest('dialog').close());
+</script>
+</body>
+</html>
