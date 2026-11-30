@@ -175,7 +175,7 @@ function coverEl(b) {
 const ratingsFor = id => ratings.filter(r => r.book_id === id);
 const myRating = id => ratingsFor(id).find(r => r.user_id === me.id)?.stars ?? 0;
 const avgOf = rs => rs.length ? rs.reduce((a, r) => a + r.stars, 0) / rs.length : null;
-const fmtDate = d => d ? new Date(d + 'T00:00').toLocaleDateString(undefined, { month: 'long', year: 'numeric' }) : '';
+const fmtDate = d => d ? new Date(d + 'T00:00').toLocaleDateString('en-GB', { month: 'long', year: 'numeric' }) : '';
 
 // ---------- Auth ----------
 sb.auth.onAuthStateChange((_evt, session) => {
