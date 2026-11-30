@@ -89,6 +89,7 @@
     <label>Author</label><input name="author">
     <label>ISBN (best way to get the right cover)</label><input name="isbn">
     <label>Date we discussed it</label><input name="read_on" type="date">
+    <label>Note (optional, e.g. who did not finish)</label><input name="note">
     <label>Cover image URL (optional, overrides automatic cover)</label><input name="cover_url" type="url" placeholder="https://...">
     <p class="error" id="addErr"></p>
     <div class="row"><button type="button" data-close>Cancel</button><button class="primary" id="addSubmit">Add</button></div>
@@ -184,6 +185,20 @@ async function load() {
   names = Object.fromEntries(p.data.map(x => [x.id, x.display_name]));
   renderGrid();
   if (openId != null) renderBook();
+  fillMissingCovers();
+}
+
+// Books added without a cover get one looked up once per visit (saved if you added the book).
+const coverTried = new Set();
+async function fillMissingCovers() {
+  for (const b of books.filter(x => !x.cover_url && !coverTried.has(x.id))) {
+    coverTried.add(b.id);
+    const { cover } = await lookupCover(b.title, b.author || '', '');
+    if (!cover) continue;
+    b.cover_url = cover;
+    renderGrid();
+    await sb.from('books').update({ cover_url: cover }).eq('id', b.id);
+  }
 }
 
 // ---------- Grid ----------
@@ -238,12 +253,14 @@ function renderBook() {
       el('div', {},
         el('h2', { textContent: b.title }),
         el('div', { class: 'meta', textContent: [b.author, fmtDate(b.read_on)].filter(Boolean).join(' · ') }),
+        b.note ? el('div', { class: 'meta', style: 'margin-top:4px;font-style:italic', textContent: b.note }) : null,
         el('label', { textContent: 'Your rating' }), rate,
         el('div', { style: 'margin-top:14px' }, el('button', { textContent: revealed ? 'Hide scores' : 'Reveal scores', onclick: () => { revealed = !revealed; renderBook(); } })),
       )),
     scores,
     el('div', { class: 'row' },
-      b.added_by === me.id ? el('button', { textContent: 'Delete book', style: 'margin-right:auto;color:#b00020', onclick: () => deleteBook(b) }) : null,
+      b.added_by === me.id ? el('button', { textContent: 'Delete book', style: 'color:#b00020', onclick: () => deleteBook(b) }) : null,
+      b.added_by === me.id ? el('button', { textContent: 'Change cover', style: 'margin-right:auto', onclick: () => changeCover(b) }) : null,
       el('button', { textContent: 'Close', onclick: () => $('#bookDlg').close() })),
   );
 }
@@ -254,6 +271,14 @@ async function setRating(bookId, stars) {
     ? sb.from('ratings').upsert({ book_id: bookId, user_id: me.id, stars, updated_at: new Date().toISOString() })
     : sb.from('ratings').delete().match({ book_id: bookId, user_id: me.id });
   const { error } = await q;
+  if (error) return alert(error.message);
+  await load();
+}
+async function changeCover(b) {
+  const url = prompt('Paste an image URL for the cover (starting with https://):', b.cover_url || '');
+  if (url == null) return;
+  if (url && !url.trim().startsWith('https://')) return alert('The URL must start with https://');
+  const { error } = await sb.from('books').update({ cover_url: url.trim() || null }).eq('id', b.id);
   if (error) return alert(error.message);
   await load();
 }
@@ -289,6 +314,7 @@ $('#addForm').addEventListener('submit', async e => {
     author: f.author.trim() || found.author || null,
     cover_url: f.cover_url.trim() || found.cover || null,
     read_on: f.read_on || null,
+    note: f.note.trim() || null,
     added_by: me.id,
   });
   btn.disabled = false; btn.textContent = 'Add';
