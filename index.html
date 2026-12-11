@@ -72,6 +72,13 @@
   .cur .finish { display:flex; gap:8px; align-items:center; margin-top:20px; flex-wrap:wrap; }
   .cur .finish input { width:auto; }
   .cur-empty { border:2px dashed #d6cfc2; border-radius:10px; padding:28px 40px; color:var(--muted); text-align:center; }
+  .prog { margin-top:16px; display:grid; gap:5px; font-size:.95rem; max-width:360px; }
+  .prog .p { display:flex; justify-content:space-between; gap:16px; }
+  .prog .st { color:var(--muted); }
+  .prog .finished .st { color:var(--ink); }
+  .prog-h { font-size:.8rem; color:var(--muted); margin-top:18px; }
+  .linkbtn { border:none; background:none; color:var(--muted); text-decoration:underline; padding:0; font-size:.85rem; }
+  @media (max-width:640px) { .prog { margin-left:auto; margin-right:auto; text-align:left; } }
   .section-h { font:600 1.15rem Georgia,serif; margin:0 0 16px; padding-bottom:6px; border-bottom:1px solid var(--line); }
   @media (max-width:640px) { .cur { flex-direction:column; text-align:center; gap:16px; } .cur .finish { justify-content:center; } }
   /* Tabs */
@@ -191,7 +198,7 @@ const SUPABASE_KEY = 'sb_publishable_TiNZonDajJdLFw5LtCT8kg_3tseV1zq';
 
 const sb = createClient(SUPABASE_URL, SUPABASE_KEY);
 const $ = s => document.querySelector(s);
-let me = null, books = [], ratings = [], names = {}, showAvg = false, openId = null;
+let me = null, books = [], ratings = [], progress = [], names = {}, showAvg = false, openId = null;
 
 function el(tag, props = {}, ...kids) {
   const e = document.createElement(tag);
@@ -263,15 +270,17 @@ $('#login').addEventListener('submit', async e => {
 
 // ---------- Data ----------
 async function load() {
-  const [b, r, p] = await Promise.all([
+  const [b, r, p, g] = await Promise.all([
     sb.from('books').select('*').order('read_on', { ascending: false, nullsFirst: false }).order('created_at', { ascending: false }),
     sb.from('ratings').select('book_id,user_id,stars'),
     sb.from('profiles').select('id,display_name'),
+    sb.from('progress').select('book_id,user_id,status,finished_on'),
   ]);
-  const err = b.error || r.error || p.error;
+  const err = b.error || r.error || p.error || g.error;
   if (err) { alert('Could not load data: ' + err.message); return; }
   books = b.data; ratings = r.data.map(x => ({ ...x, stars: Number(x.stars) }));
   names = Object.fromEntries(p.data.map(x => [x.id, x.display_name]));
+  progress = g.data;
   renderGrid();
   if (openId != null) renderBook();
   if (tab === 'stats') renderStats();
@@ -299,16 +308,47 @@ async function fillMissing() {
 function openDetail(id) { openId = id; renderBook(); $('#bookDlg').showModal(); }
 const todayISO = () => { const d = new Date(); return new Date(d - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10); };
 
+const progressFor = id => progress.filter(x => x.book_id === id);
+const fmtShort = d => new Date(d + 'T00:00').toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
+
 function renderCurrent() {
   const box = $('#current');
   const cur = books.find(b => b.is_current);
   if (!cur) {
     box.replaceChildren(el('div', { class: 'cur-empty' },
       el('div', { textContent: 'No book in progress.' }),
-      el('button', { textContent: '+ Add the book we\u2019re reading now', style: 'margin-top:10px', onclick: () => openBookForm(null, true) })));
+      el('button', { textContent: '+ Add the book we’re reading now', style: 'margin-top:10px', onclick: () => openBookForm(null, true) })));
     return;
   }
-  const date = el('input', { type: 'date' }); date.value = todayISO();
+  const prog = progressFor(cur.id);
+  const members = Object.entries(names).sort((a, c) => a[1].localeCompare(c[1]));
+  const mineP = prog.find(x => x.user_id === me.id);
+
+  // Everyone's status
+  const list = el('div', { class: 'prog' });
+  for (const [id, name] of members) {
+    const x = prog.find(y => y.user_id === id);
+    list.append(el('div', { class: 'p ' + (x ? x.status : '') },
+      el('span', { textContent: name }),
+      el('span', { class: 'st', textContent: !x ? 'still reading' : x.status === 'finished' ? '✓ finished ' + fmtShort(x.finished_on) : 'did not finish' })));
+  }
+  const loggedCount = members.filter(([id]) => prog.some(x => x.user_id === id)).length;
+
+  // My own controls
+  let mine;
+  if (mineP) {
+    mine = el('div', { class: 'finish' },
+      el('span', { class: 'meta', textContent: mineP.status === 'finished' ? `You finished it on ${fmtShort(mineP.finished_on)}.` : 'You marked it as not finished.' }),
+      el('button', { class: 'linkbtn', textContent: 'Undo', onclick: () => undoProgress(cur.id) }));
+  } else {
+    const date = el('input', { type: 'date' }); date.value = todayISO();
+    mine = el('div', { class: 'finish' },
+      el('span', { class: 'meta', textContent: 'Finished on' }), date,
+      el('button', { class: 'primary', textContent: '✓ I finished it', onclick: () => logProgress(cur.id, 'finished', date.value) }),
+      el('button', { textContent: 'I didn’t finish', onclick: () => logProgress(cur.id, 'dnf') }));
+  }
+
+  const discDate = el('input', { type: 'date' }); discDate.value = todayISO();
   const cov = coverEl(cur); cov.addEventListener('click', () => openDetail(cur.id));
   box.replaceChildren(el('div', { class: 'cur' }, cov,
     el('div', {},
@@ -316,14 +356,32 @@ function renderCurrent() {
       el('h2', { textContent: cur.title }),
       el('div', { class: 'meta', textContent: [cur.author, cur.pages ? cur.pages + ' pages' : null].filter(Boolean).join(' · ') }),
       cur.suggested_by ? el('div', { class: 'meta', style: 'margin-top:4px', textContent: 'Suggested by ' + cur.suggested_by }) : null,
-      el('div', { class: 'finish' },
-        el('span', { class: 'meta', textContent: 'Finished on' }), date,
-        el('button', { class: 'primary', textContent: '\u2713 Mark as read', onclick: () => finishCurrent(cur, date.value) })),
-      el('button', { textContent: 'Details & notes', style: 'margin-top:10px', onclick: () => openDetail(cur.id) }))));
+      mine,
+      el('div', { class: 'prog-h', textContent: `${loggedCount} of ${members.length} done` }),
+      list,
+      el('div', { class: 'finish', style: 'margin-top:22px;padding-top:14px;border-top:1px solid var(--line)' },
+        el('span', { class: 'meta', textContent: 'Discussed on' }), discDate,
+        el('button', { class: 'primary', textContent: '✓ We discussed it', onclick: () => finishCurrent(cur, discDate.value) }),
+        el('button', { textContent: 'Details & notes', onclick: () => openDetail(cur.id) })))));
 }
+
+async function logProgress(bookId, status, date) {
+  if (status === 'finished' && !date) return alert('Pick the date you finished it.');
+  const { error } = await sb.from('progress').upsert({ book_id: bookId, user_id: me.id, status, finished_on: status === 'finished' ? date : null });
+  if (error) return alert(error.message);
+  await load();
+}
+async function undoProgress(bookId) {
+  const { error } = await sb.from('progress').delete().match({ book_id: bookId, user_id: me.id });
+  if (error) return alert(error.message);
+  await load();
+}
+// "We discussed it": moves the book to Read, dated with the meeting
 async function finishCurrent(b, d) {
-  if (!d) return alert('Pick the date you finished it.');
-  if (!confirm(`Move "${b.title}" to the read books, finished on ${new Date(d + 'T00:00').toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' })}?`)) return;
+  if (!d) return alert('Pick the date you discussed it.');
+  const open = Object.keys(names).filter(id => !progressFor(b.id).some(x => x.user_id === id)).map(id => names[id]);
+  const warn = open.length ? `\n\nNot logged yet: ${open.join(', ')}. They can still log it later.` : '';
+  if (!confirm(`Move "${b.title}" to Read, discussed on ${new Date(d + 'T00:00').toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' })}?${warn}`)) return;
   const { error } = await sb.from('books').update({ is_current: false, read_on: d }).eq('id', b.id);
   if (error) return alert(error.message);
   await load();
